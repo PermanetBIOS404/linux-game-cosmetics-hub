@@ -1,0 +1,10 @@
+[project]
+name = "linux-game-cosmetics-hub"
+version = "0.0.0"
+description = "A custom, cosmetic Linux game launcher/display hub."
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+

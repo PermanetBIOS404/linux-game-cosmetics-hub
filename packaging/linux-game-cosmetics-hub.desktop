@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Game Cosmetics Hub
+Comment=Custom cosmetic launcher/display hub for Steam and non-Steam games
+Exec=linux-game-cosmetics-hub
+Icon=linux-game-cosmetics-hub
+Terminal=false
+Categories=Game;Utility;
+StartupNotify=true
+

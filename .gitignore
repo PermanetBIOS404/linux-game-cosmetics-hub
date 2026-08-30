@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editor/OS
+.DS_Store
+
+# Local config/assets (keep examples tracked)
+config/games.toml
+assets/games/*/build/
+

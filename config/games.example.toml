@@ -1,0 +1,73 @@
+# Copy to `config/games.toml` for local use.
+#
+# Goals:
+# - easy to hand-edit
+# - config-driven launch targets
+# - per-game visual customization ("style")
+#
+# Notes:
+# - Steam launch uses `steam://rungameid/<appid>` URIs.
+# - Non-Steam launch uses an executable + optional args (or a shell command).
+
+[hub]
+title = "Game Cosmetics Hub"
+
+[paths]
+# Optional: a default base folder for relative asset paths.
+assets_root = "assets"
+
+[[game]]
+id = "example_steam_game"
+name = "Example Steam Game"
+launch_kind = "steam"
+steam_appid = 480
+favorite = true
+tags = ["steam", "demo"]
+
+[game.visual]
+style = "phone_icon"
+accent = "#00B3FF"
+subtitle = "Steam"
+asset_dir = "assets/games/example_steam_game"
+
+[[game]]
+id = "example_nonsteam"
+name = "Example Non‑Steam Game"
+launch_kind = "exec"
+exec = "/path/to/game/run.sh"
+args = []
+working_dir = "/path/to/game"
+favorite = false
+tags = ["nonsteam", "demo"]
+env = { PROTON_LOG = "1" }
+
+[game.visual]
+style = "gb_cartridge"
+accent = "#7CFF6B"
+subtitle = "Non‑Steam"
+asset_dir = "assets/games/example_nonsteam"
+
+[[game]]
+id = "example_switch_style"
+name = "Example Switch‑Style"
+launch_kind = "steam"
+steam_appid = 480
+tags = ["steam", "template"]
+
+[game.visual]
+style = "switch_cartridge"
+accent = "#D7263D"
+subtitle = "Template demo"
+asset_dir = "assets/games/example_switch_style"
+
+[[game]]
+id = "example_desktop_launcher"
+name = "Example Desktop Launcher"
+launch_kind = "desktop"
+desktop_id = "steam"
+tags = ["desktop", "demo"]
+
+[game.visual]
+style = "phone_icon"
+subtitle = "Desktop entry"
+asset_dir = "assets/games/example_desktop_launcher"
