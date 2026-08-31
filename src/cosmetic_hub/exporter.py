@@ -1,18 +1,11 @@
 from __future__ import annotations
 
-import json
+from dataclasses import replace
 from pathlib import Path
 
+from cosmetic_hub.config_store import write_hub_config_atomic
 from cosmetic_hub.model import GameEntry, HubConfig
 from cosmetic_hub.state import HubState
-
-
-def _relativize(path: Path, base: Path) -> str:
-    try:
-        rel = path.relative_to(base)
-        return str(rel)
-    except Exception:
-        return str(path)
 
 
 def _effective_favorite(game: GameEntry, state: HubState) -> bool:
@@ -44,72 +37,31 @@ def _effective_description(game: GameEntry, state: HubState) -> str | None:
 
 
 def write_curated_config(cfg: HubConfig, state: HubState, out_path: Path) -> None:
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-
-    lines: list[str] = []
-    lines.append("# Curated config exported by Linux Game Cosmetics Hub")
-    lines.append("# Source config remains unchanged; this is a generated snapshot.")
-    lines.append("")
-    lines.append("[hub]")
-    lines.append(f'title = "{cfg.title}"')
-    lines.append("")
-    lines.append("[paths]")
-    lines.append(f'assets_root = "{_relativize(cfg.assets_root, cfg.base_dir)}"')
-    lines.append("")
-
+    games: list[GameEntry] = []
     for game in cfg.games:
-        lines.append("[[game]]")
-        lines.append(f'id = "{game.id}"')
-        lines.append(f'name = "{game.name}"')
-        lines.append(f'launch_kind = "{game.launch.kind}"')
-        if game.launch.kind == "steam":
-            if game.launch.steam_appid is not None:
-                lines.append(f"steam_appid = {game.launch.steam_appid}")
-        elif game.launch.kind == "exec":
-            if game.launch.exec:
-                lines.append(f'exec = "{game.launch.exec}"')
-            args = game.launch.args or []
-            if args:
-                args_txt = ", ".join(f'"{a}"' for a in args)
-                lines.append(f"args = [{args_txt}]")
-            else:
-                lines.append("args = []")
-            if game.launch.working_dir:
-                lines.append(f'working_dir = "{game.launch.working_dir}"')
-            if game.launch.env:
-                lines.append("env = { " + ", ".join(f'{k} = "{v}"' for k, v in game.launch.env.items()) + " }")
-        elif game.launch.kind == "desktop":
-            if game.launch.desktop_id:
-                lines.append(f'desktop_id = "{game.launch.desktop_id}"')
-            if game.launch.desktop_file:
-                lines.append(f'desktop_file = "{game.launch.desktop_file}"')
+        visual = replace(
+            game.visual,
+            style=_effective_style(game, state),
+            subtitle=_effective_subtitle(game, state),
+        )
+        games.append(
+            replace(
+                game,
+                visual=visual,
+                favorite=_effective_favorite(game, state),
+                tags=_effective_tags(game, state),
+                category=_effective_category(game, state),
+                description=_effective_description(game, state),
+            )
+        )
 
-        fav = _effective_favorite(game, state)
-        if fav:
-            lines.append("favorite = true")
-
-        tags = _effective_tags(game, state)
-        if tags:
-            tags_txt = ", ".join(f'"{t}"' for t in tags)
-            lines.append(f"tags = [{tags_txt}]")
-
-        category = _effective_category(game, state)
-        if category:
-            lines.append(f'category = "{category}"')
-
-        description = _effective_description(game, state)
-        if description:
-            lines.append(f"description = {json.dumps(description)}")
-
-        lines.append("")
-        lines.append("[game.visual]")
-        lines.append(f'style = "{_effective_style(game, state)}"')
-        if game.visual.accent:
-            lines.append(f'accent = "{game.visual.accent}"')
-        subtitle = _effective_subtitle(game, state)
-        if subtitle:
-            lines.append(f'subtitle = "{subtitle}"')
-        lines.append(f'asset_dir = "{_relativize(game.visual.asset_dir, cfg.base_dir)}"')
-        lines.append("")
-
-    out_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    base_dir = out_path.parent.parent if out_path.parent.name == "config" else out_path.parent
+    exported = replace(cfg, config_path=out_path, base_dir=base_dir, games=games)
+    write_hub_config_atomic(
+        exported,
+        create_backup=False,
+        header=[
+            "# Curated config exported by Linux Game Cosmetics Hub",
+            "# Source config remains unchanged; this is a generated snapshot.",
+        ],
+    )

@@ -1,237 +1,228 @@
 # Linux Game Cosmetics Hub
 
-This README is the central planning/tracking file for this project.
+Linux Game Cosmetics Hub is a customizable, multipurpose Linux gaming hub. It provides a
+personal visual library for organizing and launching gaming-related software without trying to
+replace Steam, an emulator manager, or the applications themselves.
 
-## Project name
-Linux Game Cosmetics Hub
+The Hub can organize and launch:
 
-## Project goal
-Create a lightweight, cosmetic “game hub” for Linux Mint Cinnamon 22.3 that:
-- Displays Steam + non‑Steam games in a highly personalized way
-- Lets each game choose its own visual “style” (icon tile, cartridges, etc.)
-- Launches games reliably without trying to be a full game manager
+- Steam and non-Steam games
+- Emulators and emulator frontends
+- Game launchers and gaming applications
+- Java game launchers and server JARs
+- Demos, included content, utilities, and tools
+- Other software that belongs in a personal gaming setup
 
-## Why this project exists
-Steam’s library UI and traditional game launchers are functional, but not “mine”.
-This project exists to provide a customizable, visual display wall that feels like a curated shelf: the focus is presentation, quick launch, and per‑game identity.
+Every item can have its own cover, visual style, accent, subtitle, category, favorite status, and
+tags. The library supports Steam AppIDs, executable commands, and standard Linux desktop entries.
 
-## Today’s objective (2026-03-23)
-Prepare a clean v1 scaffold and design decisions so we can implement a polished, realistic first version at a healthy pace.
+## Main features
 
-### What we are doing today
-1. Lock the v1 technical approach (keep it simple, Mint-friendly).
-2. Define a config format and minimal schema for launch targets + visuals.
-3. Create a minimal UI shell that can:
-   - Load config
-    - Render a grid/list of games
-    - Support multiple distinct visual templates (phone icon + cartridge styles)
-    - Launch a Steam game and a non‑Steam target
-4. Keep the codebase small and maintainable (no plugin system yet; just clean seams).
+- GTK3-native library grid and details pane
+- Built-in GUI Library Manager for adding, editing, and removing items
+- Steam, executable, desktop-entry, and Java/JAR creation workflows
+- Searchable discovery of installed desktop applications through XDG data locations
+- File and folder choosers for executables, JARs, desktop files, working directories, and assets
+- Custom cover upload with preview
+- Existing online Steam cover fetching and local cover generation
+- Per-item asset directories and compatible Steam artwork
+- `phone_icon`, `gb_cartridge`, and `switch_cartridge` visual styles
+- Categories, shelves, favorites, tags, descriptions, search, and sorting
+- Atomic active-config writes with validation and timestamped backups
+- Live library refresh after Add, Edit, and Remove
 
-### Definition of done for today
-- App can start and show a window with a game grid driven by `config/games.toml`
-- Selecting a game shows details; double-click (or Launch button) launches it
-- Two distinct templates render from the same config model (`phone_icon`, `gb_cartridge`)
-- A third template is available (`switch_cartridge`) without changing the config model
-- Adding a new game is “edit config + add assets folder” (no code changes required)
+## Requirements
 
-## In-scope for today
-- Config-driven library (hand-editable)
-- Steam launch entries (`steam://rungameid/<appid>`)
-- Non‑Steam launch entries (exec path + args, or a `.desktop` file path)
-- A simple main window with a grid view (and room for future sorting/filtering)
-- Two style templates implemented end-to-end:
-  - `phone_icon` (app-tile vibe)
-  - `gb_cartridge` (cartridge vibe)
-  - `switch_cartridge` (cartridge vibe)
-- Per-game asset directory convention (images, optional overlays)
-- Basic curation workflow (favorites + shelves) without building a full editor UI
+- Python 3.11 or newer
+- GTK 3
+- PyGObject and GI typelibs for Gtk, Gdk, GdkPixbuf, Gio, GLib, and Pango
+- `xdg-open` for standard desktop integration fallbacks
 
-## Out-of-scope for today
-- Full Steam library import/sync (we’ll hand-enter a few entries for v1)
-- Account management, achievements, playtime, cloud saves, etc.
-- Drag-and-drop editing UI (nice later; not required today)
-- Advanced animations, shader effects, heavy transitions
-- Plugin marketplace / theme store / “app store” behavior
-- Controller-first UI (possible later, but not a v1 requirement)
+Use the corresponding system packages from your distribution. The application is intended to work
+on Linux Mint Cinnamon and Fedora KDE without relying on either desktop's private APIs.
 
-## Technical approach for v1
-Primary goals: simple, maintainable, Linux Mint friendly.
+## Running and desktop integration
 
-Proposed stack:
-- **Python 3 + GTK3 (PyGObject)** for a native, lightweight desktop app.
-- **TOML config** for easy hand-editing (and Python `tomllib` on 3.11+).
-- **GTK CSS** for styling; per-template widgets for different visual “skins”.
+The normal active config is:
 
-Why this stack:
-- GTK fits Cinnamon well and keeps runtime overhead low.
-- Config-driven behavior is straightforward in Python.
-- GTK CSS gives enough visual flexibility for “cosmetic” styles without overbuilding.
+```text
+~/.config/linux-game-cosmetics-hub/games.toml
+```
 
-Minimal run notes:
-- Default config path is `~/.config/linux-game-cosmetics-hub/games.toml` (XDG supported via `XDG_CONFIG_HOME`).
-- For repo-local dev, you can still use `config/games.toml`.
-- Run `./scripts/run_dev.sh` (or `PYTHONPATH=src python3 -m cosmetic_hub --config <path>`).
-- If GTK bindings are missing, install Mint/Ubuntu packages (names may vary): `python3-gi`, `gir1.2-gtk-3.0`.
+It respects `XDG_CONFIG_HOME`. Local curation state respects `XDG_STATE_HOME` and defaults to:
 
-“Ready to use” checklist:
-- Set the active config with `./scripts/activate_config.sh ~/.config/linux-game-cosmetics-hub/games.steam.toml` (or your own TOML).
-- Sync Steam art (optional) with `PYTHONPATH=src ./scripts/sync_steam_assets.py --config ~/.config/linux-game-cosmetics-hub/games.toml`.
-- Launch from Cinnamon menu (“Linux Game Cosmetics Hub”) or run `linux-game-cosmetics-hub`.
+```text
+~/.local/state/linux-game-cosmetics-hub/state.json
+```
 
-Desktop integration (when you want it to “show up as an app”):
-- Run `./scripts/install_local.sh` to install a user-local launcher + `.desktop` entry + icon.
-- This does not system-install anything; it only writes under `~/.local/` and `~/.config/`.
-- To put it on your Desktop, run `./scripts/create_desktop_shortcut.sh` (then right-click the icon → “Allow Launching” if Cinnamon prompts).
+For a repository run:
 
-Import helpers (optional, to go faster than hand-entry):
-- Steam (installed games): `PYTHONPATH=src ./scripts/import_steam.py`
-  - Writes: `~/.config/linux-game-cosmetics-hub/imports/steam.generated.toml`
-- Desktop entries (`.desktop` launchers): `PYTHONPATH=src ./scripts/import_desktop.py`
-  - Writes: `~/.config/linux-game-cosmetics-hub/imports/desktop.generated.toml` (usually includes lots of non-games; curate hard)
-- Tip: include your actual Desktop folder launchers with `--include-user-desktop` (or pass specific files via `--desktop-file`).
-- Desktop games-only config (safe, doesn’t overwrite main config): `PYTHONPATH=src ./scripts/apply_desktop_games_import.py` (includes user Desktop by default)
-  - Writes: `~/.config/linux-game-cosmetics-hub/games.desktop-games.toml`
-- Curated Steam config (safe, doesn’t overwrite main config): `PYTHONPATH=src ./scripts/apply_steam_import.py`
-  - Writes: `~/.config/linux-game-cosmetics-hub/games.steam.toml`
-- Asset folder scaffolding: `PYTHONPATH=src ./scripts/scaffold_assets.py --config <config.toml> --touch`
-- Steam art sync (no downloads; pulls from local Steam cache): `PYTHONPATH=src ./scripts/sync_steam_assets.py --config ~/.config/linux-game-cosmetics-hub/games.steam.toml`
-  - Populates per-game `cover.jpg`, `icon.png`, and `cartridge_label.jpg` where available.
-- Activate a config as the default (what the Cinnamon launcher opens): `./scripts/activate_config.sh <config.toml>`
+```bash
+./scripts/run_dev.sh
+```
 
-UI controls (v1 direction):
-- Single-click selects a game and shows a details pane (with Launch button).
-- Double-click launches the selected game.
-- Left sidebar provides “shelves” (All / Favorites / Steam / Non‑Steam).
-- Tags appear as dynamic shelves when present in config.
-- Right-click a game tile for quick actions (Favorite, Launch, open assets, copy id).
-- `Curate` mode enables quick per-game edits (favorite/style/subtitle/tags) stored in local state, plus `Export Curated Config` to write `games.curated.toml` next to the active config.
+For user-local application-menu integration:
+
+```bash
+./scripts/install_local.sh
+```
+
+The installer creates a launcher and desktop entry under standard user-local XDG locations. It does
+not install system packages. `scripts/create_desktop_shortcut.sh` can create an optional desktop
+shortcut.
+
+## Adding, Editing, and Removing Items
+
+Normal library management does not require a terminal or manual TOML editing.
+
+### Add an item
+
+1. Open Linux Game Cosmetics Hub.
+2. Select **Manage Library…**.
+3. Select **Add Item…**.
+4. Enter a display name. The Hub generates a safe, unique ID; advanced users may edit it.
+5. Choose a launch type:
+   - **Steam:** enter the numeric Steam AppID.
+   - **Executable:** choose an executable, enter optional shell-style arguments, choose a working
+     directory, and optionally enter `NAME=VALUE` environment overrides.
+   - **Desktop application:** search detected installed applications or choose a `.desktop` file.
+   - **Java / JAR:** choose Java and the JAR, then add optional JAR arguments and a working directory.
+6. Choose any category, subtitle, tags, favorite status, style, accent, and asset folder. Suggested
+   categories include Games, Gaming Apps, Emulator, Launcher, Server, Demo, Tools, and Included
+   Content, but categories remain free-form.
+7. In the Cover section, optionally choose a local image and preview it. Steam items can request the
+   existing online cover generator after saving.
+8. Select **Save Item**. The active config is updated and the new tile appears immediately.
+
+Java/JAR mode remains backward-compatible: it is saved as an ordinary `launch_kind = "exec"` entry
+with `-jar` arguments.
+
+### Edit an item
+
+Open **Manage Library…**, select an item, and choose **Edit Item…**. You can also use
+**Edit / Remove…** in the details pane or a tile's right-click menu.
+
+The editor exposes the same applicable fields used during creation. Existing covers remain in place
+unless replaced. Saving validates the edited item, rejects duplicate IDs, writes the active config,
+and refreshes the tile, shelves, categories, and details pane without restarting the Hub.
+
+### Remove an item
+
+Open the Library Manager, select an item, and choose **Remove Item…**. The confirmation explains that
+only the Hub entry is removed:
+
+- The external game or application is not uninstalled.
+- Executables, JARs, server worlds, ROMs, saves, and working directories are not deleted.
+- Hub cover/assets are preserved by default.
+
+An optional **Also remove this item's Hub cover/assets** checkbox is available only when the folder is
+inside the Hub-owned games asset tree and is not shared by another entry. External or shared folders
+are never eligible for automatic removal.
+
+## Config-writing safety
+
+The Library Manager always targets the config that the running Hub loaded. Before replacement it:
+
+1. Validates required fields and duplicate IDs.
+2. Serializes the existing library plus the requested mutation.
+3. Writes and `fsync`s a temporary file beside the active config.
+4. Loads and validates the staged TOML.
+5. Creates a timestamped `games.toml.backup-*` copy of the prior config.
+6. Atomically replaces the active config.
+
+The serializer uses the existing `[[game]]` schema and retains entry order and all supported fields.
+
+## Launch model
+
+The stable config schema has three launch kinds:
+
+- `steam`: opens `steam://rungameid/<appid>` through Gio or `xdg-open`.
+- `exec`: launches an executable with optional argument list, working directory, and environment
+  overrides. Java/JAR items use this kind.
+- `desktop`: resolves an installed desktop ID through Gio or launches a selected `.desktop` file.
+
+Desktop discovery uses `XDG_DATA_HOME` and `XDG_DATA_DIRS`, so user, system, Flatpak-exported, and
+other session-provided application directories work without distro-specific paths.
+
+## Covers and visual assets
+
+Each item normally owns a directory under:
+
+```text
+<config base>/assets/games/<item_id>/
+```
+
+Supported conventional names include:
+
+- `cover_custom.png`, `cover_custom.jpg`, or `cover_custom.jpeg`
+- `cover.png`, `cover.jpg`, or `cover.jpeg`
+- `icon.png` or `icon.jpg`
+- `cartridge_label.png` or `cartridge_label.jpg`
+- `header.jpg`, `logo.png`, and `library_hero.jpg`
+
+Custom uploads are normalized to `cover_custom.png` so they retain priority over generated or synced
+art. The Library Manager uses this same convention and the same online Steam-art path as the existing
+**Generate Covers (Online)** action.
+
+## Organization and controls
+
+- Single-click selects an item and shows its details.
+- Double-click or Enter launches it.
+- Shelves include All Items, Favorites, Steam, Non-Steam, Steam tools, and configured tag shelves.
+- Arbitrary categories appear as category filters.
+- `Curate` provides lightweight state overrides and curated-config export.
 
 Keyboard shortcuts:
-- `Ctrl+F` focus search
-- `Enter` launch selected
-- `F` toggle favorite for selected
-- `Ctrl+O` open selected assets folder
-- `Ctrl+K` open config
-- `Ctrl+Shift+S` export curated config
 
-## Proposed folder structure
-(Scaffolded now; we’ll flesh out as we implement v1.)
+- `Ctrl+F`: focus search
+- `Enter`: launch selected item
+- `F`: toggle favorite
+- `Ctrl+O`: open selected asset folder
+- `Ctrl+K`: open active config
+- `Ctrl+R`: reload config, state, and images
+- `Ctrl+Shift+S`: export a curated config snapshot
 
-- `README.md` — central plan/tracker
-- `pyproject.toml` — minimal project metadata
-- `src/cosmetic_hub/` — application code (v1)
-- `config/` — config files (`games.example.toml` committed; `games.toml` local)
-- `assets/`
-  - `games/<game_id>/` — per-game images/assets
-  - `styles/` — shared style assets (frames, masks, etc.)
-- `scripts/` — helper scripts (dev run, utilities)
-- `docs/` — extra notes (only if needed; README remains primary)
+## Optional import and asset helpers
 
-## Notes about Linux Mint Cinnamon 22.3 compatibility
-- Cinnamon is GTK-based; a GTK UI should feel native.
-- Prefer OS packages for GTK bindings where possible:
-  - Likely packages: `python3-gi`, `gir1.2-gtk-3.0` (exact names may vary).
-- Launching should rely on standard mechanisms:
-  - `xdg-open` for `steam://...` URIs (or direct `steam` URI handling)
-  - `subprocess` for explicit executables
-- Avoid GNOME-shell/Wayland-only assumptions; Cinnamon is commonly X11, sometimes Wayland.
-- Desktop entry installs to `~/.local/share/applications/` (Cinnamon menu should pick it up).
+These scripts remain useful for bulk or advanced workflows; the GUI is the normal workflow for
+individual items.
 
-## How Steam and non-Steam launch targets may be handled
-V1 launch abstraction: a “launch target” with a `launch_kind` and small per-kind payload.
+- `scripts/import_steam.py`: discover installed Steam manifests
+- `scripts/import_desktop.py`: discover desktop entries
+- `scripts/apply_steam_import.py`: generate a curated Steam config
+- `scripts/apply_desktop_games_import.py`: generate a games-only desktop config
+- `scripts/scaffold_assets.py`: create asset directories
+- `scripts/sync_steam_assets.py`: copy compatible art from the local Steam cache
+- `scripts/activate_config.sh`: activate another TOML config
 
-Planned kinds:
-- `steam`
-  - Required: `steam_appid`
-  - Launch: open `steam://rungameid/<appid>`
-- `exec`
-  - Required: `exec`
-  - Optional: `args`, `working_dir`, `env` (simple key/value overrides)
-  - Launch: `subprocess.Popen([...])`
-- `desktop`
-  - Required: `desktop_id` (or `desktop_file` path)
-  - Launch: via `Gio.DesktopAppInfo` (fallbacks: `gtk-launch` / `xdg-open`)
+## Repository layout
 
-## Visual customization approach per game
-Each game entry includes a `visual` section with:
-- `style`: selects a built-in template (`phone_icon`, `gb_cartridge`, later `switch_cartridge`, etc.)
-- `accent` and other simple theme parameters
-- `subtitle` (optional) for small extra context (“Steam”, “Non‑Steam”, “Modded”, etc.)
-- `asset_dir`: a per-game folder for images
+- `src/cosmetic_hub/`: application, config, launch, cover, and GTK UI code
+- `config/games.example.toml`: tracked example schema
+- `assets/styles/`: tracked shared style assets and application icon
+- `assets/games/`: tracked sample directories only
+- `scripts/`: installation, import, activation, and asset helpers
+- `packaging/`: desktop-entry template
+- `tests/`: focused standard-library unit tests
 
-Optional curation fields (top-level per `[[game]]`):
-- `favorite = true|false` to pin/favor (also used for “Favorites” filtering)
-- `tags = ["..."]` for future grouping/filtering (v1 shows tags in the details pane)
+The real active config and its item artwork are deliberately machine-local rather than Git-tracked.
 
-Local state (non-destructive):
-- Curate-mode overrides (favorites/style/subtitle/tags) can be changed from the UI without editing TOML; overrides are stored in:
-  - `~/.local/state/linux-game-cosmetics-hub/state.json` (respects `XDG_STATE_HOME`)
+## Portability notes
 
-Per-style templates:
-- Implemented as separate rendering components that consume the same “game model”.
-- Templates own their widget layout + CSS classes and expect certain optional assets.
-- Templates should degrade gracefully if an asset is missing (use fallback colors/text).
+- Paths are represented with `pathlib`; the application does not contain user-specific home paths.
+- Config, state, cache, data, and desktop discovery honor XDG environment variables.
+- Desktop launching uses Gio with `gtk-launch`/`xdg-open` fallbacks.
+- No Cinnamon-only, KDE-only, GNOME Shell-only, Ubuntu-only, or Fedora-only API is required.
+- External executable paths stored in an individual user's config may still need adjustment when a
+  config is copied to another account or machine.
 
-Example assets convention (per game):
-- `cover.png` / `cover.jpg` (optional)
-- `icon.png` / `icon.jpg` (optional)
-- `cartridge_label.png` / `cartridge_label.jpg` (optional; used by cartridge styles)
-- (Steam sync also drops `header.jpg`, `logo.png`, `library_hero.jpg` for optional future use)
+## Tests
 
-## Future upgrades (stretch goals)
-- Optional library import helpers:
-  - Parse Steam shortcuts / non‑Steam shortcuts
-  - Scan for `.desktop` launchers
-- Drag-and-drop rearranging + editing UI
-- More templates:
-  - `switch_cartridge`, `snes_box`, “folder widget”, “phone folder”, etc.
-- Search, tags, collections, “shelves”
-- Controller navigation mode
-- Per-game launch profiles (Proton toggles, env presets, wrapper scripts)
-- Animations/transitions (kept tasteful + optional)
-- Cache/pre-render thumbnails for faster startup
+The project uses Python's standard-library test runner:
 
-## Open questions / decisions to make later
-- GTK3 vs GTK4 (current v1 code uses GTK3; we can revisit later)
-- Config schema details:
-  - Allow `command` string vs `exec + args` (security + quoting tradeoffs)
-  - Support multiple launch targets per game (e.g., “Modded”, “Vanilla”)
-- How much of Steam integration is worth doing (beyond launching by appid)
-- Whether to support custom per-game CSS snippets (powerful, but easy to overcomplicate)
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -B -m unittest discover -s tests -v
+```
 
-## Development log (today)
-### 2026-03-23
-- Created project directory `git/ar-homelab/projects/linux-game-cosmetics-hub/`.
-- Initialized a standalone git repo (branch: `main`).
-- Implemented a v1 vertical slice (code-level; depends on GTK bindings being installed on the machine):
-  - TOML config loader (`config/games.example.toml` → app model)
-  - GTK3 UI shell with a grid of games
-  - Two visual templates: `phone_icon` and `gb_cartridge`
-  - Launch handling for `steam` (URI) and `exec` (subprocess)
-- Added sample tracked asset folders (empty) under `assets/games/` and `assets/styles/`.
-- Added user-local desktop integration scripts:
-  - `scripts/install_local.sh` installs a menu entry + icon and creates `~/.config/linux-game-cosmetics-hub/games.toml` if missing
-  - `scripts/uninstall_local.sh` removes the menu entry + icon (preserves config)
-- Added import helpers to auto-generate game entries from the local machine (Steam + `.desktop`):
-  - `scripts/import_steam.py`, `scripts/import_desktop.py`, `scripts/apply_steam_import.py`, `scripts/scaffold_assets.py`
-- Expanded v1 UX + visuals:
-  - Added a search bar, sorting, and multiple templates (`phone_icon`, `gb_cartridge`, `switch_cartridge`)
-  - Added per-game visual fields: `accent` and optional `subtitle`
-  - Added a selection-based UI with a details pane (single-click select; double-click/Enter launch)
-- Added curation + organization features:
-  - Shelves: All / Favorites / Steam / Non‑Steam + dynamic tag shelves from `tags = [...]`
-  - Right-click context menu on tiles (favorite, launch, open assets/config, copy id)
-  - Local persisted overrides in `~/.local/state/linux-game-cosmetics-hub/state.json` (favorites/style/subtitle/tags)
-  - Curate mode UI with export to `games.curated.toml`
-- Added real-world “get to pretty fast” tooling:
-  - Steam art sync from local Steam cache to per-game assets: `scripts/sync_steam_assets.py`
-  - Safe config activation helper (controls what the menu/desktop launcher opens): `scripts/activate_config.sh`
-  - Desktop shortcut creator for Cinnamon desktop icon: `scripts/create_desktop_shortcut.sh`
-- Improved non‑Steam handling:
-  - Added `launch_kind = "desktop"` and games-only `.desktop` importing (`--games-only`)
-  - Added a desktop-games config generator: `scripts/apply_desktop_games_import.py`
-  - Added `env = { ... }` support for `launch_kind = "exec"`
-- Added usability polish:
-  - Status line feedback for launch/export/favorite actions
-  - Keyboard shortcuts: Ctrl+F search, Enter launch, F favorite, Ctrl+O assets, Ctrl+K config, Ctrl+Shift+S export
+The tests use temporary configs and directories. They do not touch the active user config, launch
+games, modify Steam, or delete external assets.

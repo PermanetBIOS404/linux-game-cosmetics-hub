@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
+import threading
+from dataclasses import replace
 from pathlib import Path
 import subprocess
-import re
-import urllib.error
-import urllib.request
-import threading
 
 import gi  # type: ignore
 
@@ -20,10 +19,25 @@ from gi.repository import Gdk, GdkPixbuf, Gio, Gtk  # type: ignore  # noqa: E402
 from gi.repository import GLib  # type: ignore  # noqa: E402
 
 from cosmetic_hub.config import load_hub_config
+from cosmetic_hub.config_store import (
+    add_entry,
+    can_remove_asset_dir,
+    edit_entry,
+    remove_entry,
+    write_hub_config_atomic,
+)
+from cosmetic_hub.covers import (
+    download_steam_cover,
+    first_cover_source,
+    has_cover,
+    has_real_cover,
+    steam_appid_for_entry,
+)
 from cosmetic_hub.exporter import write_curated_config
 from cosmetic_hub.launcher import launch_game
 from cosmetic_hub.model import GameEntry, HubConfig
 from cosmetic_hub.state import HubState, load_state, save_state
+from cosmetic_hub.ui.library_manager import EditorResult, show_library_manager
 from cosmetic_hub.ui.templates import build_game_widget
 
 
@@ -352,6 +366,52 @@ def _load_hero_image(asset_dir: Path, width: int, height: int) -> Gtk.Image:
         return Gtk.Image.new_from_icon_name("image-x-generic", Gtk.IconSize.DIALOG)
 
 
+def _install_custom_cover(source: Path, asset_dir: Path) -> Path:
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    destination = asset_dir / "cover_custom.png"
+    temporary = asset_dir / ".cover_custom.png.tmp"
+    try:
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(source))
+        scaled = pixbuf.scale_simple(600, 900, GdkPixbuf.InterpType.BILINEAR)
+        if scaled is None:
+            raise ValueError("Could not scale the selected image.")
+        scaled.savev(str(temporary), "png", [], [])
+        temporary.replace(destination)
+        for old_name in ["cover_custom.jpg", "cover_custom.jpeg"]:
+            (asset_dir / old_name).unlink(missing_ok=True)
+        return destination
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _generate_local_cover(game: GameEntry) -> Path:
+    game.visual.asset_dir.mkdir(parents=True, exist_ok=True)
+    destination = game.visual.asset_dir / "cover.png"
+    source = first_cover_source(game.visual.asset_dir)
+    if source:
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(source))
+        scaled = pixbuf.scale_simple(600, 900, GdkPixbuf.InterpType.BILINEAR)
+        if scaled is None:
+            raise ValueError(f"Could not scale cover source: {source}")
+    else:
+        scaled = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 600, 900)
+        color = Gdk.RGBA()
+        if game.visual.accent and color.parse(game.visual.accent):
+            red = int(max(0.0, min(1.0, color.red)) * 255)
+            green = int(max(0.0, min(1.0, color.green)) * 255)
+            blue = int(max(0.0, min(1.0, color.blue)) * 255)
+            scaled.fill((red << 24) | (green << 16) | (blue << 8) | 255)
+        else:
+            scaled.fill(0x22242FFF)
+    temporary = game.visual.asset_dir / ".cover.png.tmp"
+    try:
+        scaled.savev(str(temporary), "png", [], [])
+        temporary.replace(destination)
+        return destination
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _exists_any(asset_dir: Path, names: list[str]) -> bool:
     for n in names:
         if (asset_dir / n).exists():
@@ -604,7 +664,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
 
     top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     search = Gtk.Entry()
-    search.set_placeholder_text("Search games…")
+    search.set_placeholder_text("Search Hub items…")
     search.get_style_context().add_class("search-entry")
     top.pack_start(search, True, True, 0)
 
@@ -621,6 +681,11 @@ def run_gtk_app(cfg: HubConfig) -> int:
     curate_toggle.set_focus_on_click(False)
     top.pack_start(curate_toggle, False, False, 0)
 
+    library_btn = Gtk.Button(label="Manage Library…")
+    library_btn.get_style_context().add_class("pill")
+    library_btn.set_focus_on_click(False)
+    top.pack_start(library_btn, False, False, 0)
+
     edit_config_btn = Gtk.Button(label="Open Config")
     edit_config_btn.get_style_context().add_class("pill")
     edit_config_btn.set_focus_on_click(False)
@@ -632,27 +697,30 @@ def run_gtk_app(cfg: HubConfig) -> int:
     refresh_btn.set_focus_on_click(False)
     top.pack_start(refresh_btn, False, False, 0)
 
+    tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+
     description_btn = Gtk.Button(label="Describe")
     description_btn.get_style_context().add_class("pill")
     description_btn.set_focus_on_click(False)
-    top.pack_start(description_btn, False, False, 0)
+    tools.pack_start(description_btn, False, False, 0)
 
     add_description_btn = Gtk.Button(label="Add Description…")
     add_description_btn.get_style_context().add_class("pill")
     add_description_btn.set_focus_on_click(False)
-    top.pack_start(add_description_btn, False, False, 0)
+    tools.pack_start(add_description_btn, False, False, 0)
 
     photos_btn = Gtk.Button(label="Update Photos")
     photos_btn.get_style_context().add_class("pill")
     photos_btn.set_focus_on_click(False)
-    top.pack_start(photos_btn, False, False, 0)
+    tools.pack_start(photos_btn, False, False, 0)
 
     gen_btn = Gtk.Button(label="Generate Covers (Online)")
     gen_btn.get_style_context().add_class("pill")
     gen_btn.set_focus_on_click(False)
-    top.pack_start(gen_btn, False, False, 0)
+    tools.pack_start(gen_btn, False, False, 0)
 
     outer.pack_start(top, False, False, 0)
+    outer.pack_start(tools, False, False, 0)
 
     status_line = Gtk.Label(
         label="Shortcuts: Ctrl+F search • Enter launch • Double-click tile launch • F favorite • Ctrl+R refresh • Ctrl+Shift+S export"
@@ -698,7 +766,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
     focus_line.get_style_context().add_class("details-focus")
     focus_line.set_xalign(0.0)
 
-    details_title = Gtk.Label(label="Select a game")
+    details_title = Gtk.Label(label="Select an item")
     details_title.get_style_context().add_class("details-title")
     details_title.set_xalign(0.0)
     details_meta = Gtk.Label(label="Tip: double-click a tile to launch.")
@@ -772,9 +840,12 @@ def run_gtk_app(cfg: HubConfig) -> int:
     open_assets_btn.set_focus_on_click(False)
     upload_cover_btn = Gtk.Button(label="Upload Cover…")
     upload_cover_btn.set_focus_on_click(False)
+    manage_item_btn = Gtk.Button(label="Edit / Remove…")
+    manage_item_btn.set_focus_on_click(False)
     btn_row.pack_start(launch_btn, False, False, 0)
     btn_row.pack_start(open_assets_btn, False, False, 0)
     btn_row.pack_start(upload_cover_btn, False, False, 0)
+    btn_row.pack_start(manage_item_btn, False, False, 0)
 
     detail_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     detail_top.pack_start(hero_frame, True, True, 0)
@@ -988,7 +1059,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
             shelves.remove(child)
 
         rows_by_key: dict[str, Gtk.ListBoxRow] = {}
-        rows_by_key["all"] = _add_shelf_row("all", "All Games")
+        rows_by_key["all"] = _add_shelf_row("all", "All Items")
         rows_by_key["favorites"] = _add_shelf_row("favorites", "Favorites")
         rows_by_key["steam"] = _add_shelf_row("steam", "Steam")
         rows_by_key["nonsteam"] = _add_shelf_row("nonsteam", "Non‑Steam")
@@ -1082,7 +1153,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
         if not game:
             focus_line.set_text("NOW FOCUSED")
             hero_frame.get_style_context().remove_class("details-hero-selected")
-            details_title.set_text("Select a game")
+            details_title.set_text("Select an item")
             details_meta.set_text("Tip: double-click a tile to launch.")
             description_line.set_text("")
             tag_line.set_text("")
@@ -1091,6 +1162,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
             open_assets_btn.set_sensitive(False)
             launch_btn.set_sensitive(False)
             upload_cover_btn.set_sensitive(False)
+            manage_item_btn.set_sensitive(False)
             new_hero = _load_hero_image(Path("."), 360, 160)
         else:
             star = "★ " if is_favorite(game) else ""
@@ -1120,6 +1192,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
             open_assets_btn.set_sensitive(True)
             launch_btn.set_sensitive(True)
             upload_cover_btn.set_sensitive(True)
+            manage_item_btn.set_sensitive(True)
             new_hero = _load_hero_image(game.visual.asset_dir, 360, 160)
 
         hero_frame.remove(hero)
@@ -1132,7 +1205,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
 
     def _on_launch_clicked(_btn: Gtk.Button) -> None:
         if not selected["game"]:
-            status_line.set_text("Select a game first (single-click a tile).")
+            status_line.set_text("Select an item first (single-click a tile).")
             return
         status_line.set_text(f"Launching: {selected['game'].name} …")
         log.info("Launch clicked: %s (%s)", selected["game"].name, selected["game"].id)
@@ -1140,7 +1213,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
 
     def _on_open_assets(_btn: Gtk.Button) -> None:
         if not selected["game"]:
-            status_line.set_text("Select a game first (single-click a tile).")
+            status_line.set_text("Select an item first (single-click a tile).")
             return
         _open_path_ui(selected["game"].visual.asset_dir, what="assets folder")
 
@@ -1148,7 +1221,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
         try:
             game = selected["game"]
             if not game:
-                status_line.set_text("Select a game first (single-click a tile).")
+                status_line.set_text("Select an item first (single-click a tile).")
                 return
 
             log.info("Upload cover clicked: %s (%s)", game.name, game.id)
@@ -1183,24 +1256,8 @@ def run_gtk_app(cfg: HubConfig) -> int:
 
             src = Path(filename)
             log.info("Upload cover selected: %s", src)
-
             try:
-                game.visual.asset_dir.mkdir(parents=True, exist_ok=True)
-            except Exception as exc:  # noqa: BLE001
-                log.exception("Cover upload: mkdir failed: %s", game.visual.asset_dir)
-                _show_error(
-                    win, "Cover upload failed", f"Could not create assets dir:\n{game.visual.asset_dir}\n\n{exc!r}"
-                )
-                return
-
-            # Write a dedicated custom filename so it always wins over downloaded art.
-            out_path = game.visual.asset_dir / "cover_custom.png"
-
-            try:
-                pix = GdkPixbuf.Pixbuf.new_from_file(str(src))
-                pix2 = pix.scale_simple(600, 900, GdkPixbuf.InterpType.BILINEAR)
-                pix2.savev(str(out_path), "png", [], [])
-
+                out_path = _install_custom_cover(src, game.visual.asset_dir)
                 status_line.set_text(f"Cover set: {game.name}")
                 log.info("Cover set: %s -> %s", game.id, out_path)
                 _refresh_photos()
@@ -1239,6 +1296,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
     open_assets_btn.set_sensitive(False)
     launch_btn.set_sensitive(False)
     upload_cover_btn.set_sensitive(False)
+    manage_item_btn.set_sensitive(False)
 
     for game in games_sorted:
         child = Gtk.FlowBoxChild()
@@ -1282,9 +1340,9 @@ def run_gtk_app(cfg: HubConfig) -> int:
 
     scroller.add(flow)
 
-    def _refresh_config() -> None:
+    def _refresh_config(preferred_id: str | None = None) -> bool:
         nonlocal cfg, state
-        prior_id = selected["game"].id if selected["game"] else None
+        prior_id = preferred_id or (selected["game"].id if selected["game"] else None)
         try:
             cfg = load_hub_config(cfg.config_path)
             # Pick up any external edits to state.json (favorites/style/subtitle/tags)
@@ -1292,7 +1350,9 @@ def run_gtk_app(cfg: HubConfig) -> int:
         except Exception as exc:  # noqa: BLE001
             status_line.set_text(f"Refresh failed: {exc!r}")
             _show_error(win, "Refresh failed", str(exc))
-            return
+            return False
+
+        selected["game"] = next((game for game in cfg.games if game.id == prior_id), None)
 
         win.set_title(cfg.title)
         header_title.set_text(cfg.title)
@@ -1313,7 +1373,8 @@ def run_gtk_app(cfg: HubConfig) -> int:
             _update_details(selected["game"])
             _sync_curate_controls(selected["game"])
 
-        status_line.set_text(f"Refreshed: {len(cfg.games)} games (config + state + photos)")
+        status_line.set_text(f"Refreshed: {len(cfg.games)} items (config + state + photos)")
+        return True
 
     refresh_btn.connect("clicked", lambda *_a: _refresh_config())
 
@@ -1327,6 +1388,141 @@ def run_gtk_app(cfg: HubConfig) -> int:
 
     photos_btn.connect("clicked", lambda *_a: _refresh_photos())
 
+    def _clear_state_for_ids(*entry_ids: str) -> None:
+        for entry_id in entry_ids:
+            state.favorites_override.pop(entry_id, None)
+            state.style_override.pop(entry_id, None)
+            state.subtitle_override.pop(entry_id, None)
+            state.tags_override.pop(entry_id, None)
+            state.category_override.pop(entry_id, None)
+            state.description_override.pop(entry_id, None)
+        save_state(state)
+
+    def _entry_for_library_editor(game: GameEntry) -> GameEntry:
+        visual = replace(
+            game.visual,
+            style=effective_style(game),
+            subtitle=effective_subtitle(game),
+        )
+        return replace(
+            game,
+            visual=visual,
+            favorite=is_favorite(game),
+            tags=effective_tags(game),
+            category=effective_category(game),
+            description=effective_description(game),
+        )
+
+    def _request_online_cover(game: GameEntry) -> None:
+        if has_real_cover(game.visual.asset_dir):
+            status_line.set_text(f"Existing cover kept for {game.name}.")
+            return
+        appid = steam_appid_for_entry(game)
+        if appid is None:
+            status_line.set_text(f"No Steam AppID is available for online art: {game.name}")
+            return
+        status_line.set_text(f"Fetching online cover for {game.name}…")
+
+        def worker() -> None:
+            result = download_steam_cover(appid, game.visual.asset_dir)
+
+            def finish() -> bool:
+                if result:
+                    status_line.set_text(f"Online cover set: {game.name}")
+                    log.info("Online cover set: %s -> %s", game.id, result)
+                else:
+                    try:
+                        if not has_cover(game.visual.asset_dir):
+                            _generate_local_cover(game)
+                        status_line.set_text(
+                            f"Online art was unavailable for {game.name}; kept/generated a local cover."
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        status_line.set_text(f"Cover generation failed for {game.name}: {exc}")
+                _refresh_photos()
+                return False
+
+            GLib.idle_add(finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _save_library_item(original_id: str | None, result: EditorResult) -> None:
+        fresh = load_hub_config(cfg.config_path)
+        updated = (
+            edit_entry(fresh, original_id, result.entry)
+            if original_id is not None
+            else add_entry(fresh, result.entry)
+        )
+        backup = write_hub_config_atomic(updated, create_backup=True)
+        _clear_state_for_ids(*(value for value in [original_id, result.entry.id] if value))
+
+        cover_error: Exception | None = None
+        if result.cover_source:
+            try:
+                _install_custom_cover(result.cover_source, result.entry.visual.asset_dir)
+            except Exception as exc:  # noqa: BLE001
+                cover_error = exc
+                log.exception("Library Manager cover install failed for %s", result.entry.id)
+
+        if not _refresh_config(result.entry.id):
+            raise RuntimeError("The item was saved, but the refreshed config could not be loaded.")
+        action = "Updated" if original_id is not None else "Added"
+        status_line.set_text(f"{action}: {result.entry.name} (backup: {backup})")
+        if result.fetch_online_cover:
+            current = next((game for game in cfg.games if game.id == result.entry.id), result.entry)
+            _request_online_cover(current)
+        if cover_error:
+            _show_error(
+                win,
+                "Item saved, but cover import failed",
+                f"{result.cover_source}\n\n{cover_error}",
+            )
+
+    def _remove_library_item(entry: GameEntry, delete_assets: bool) -> None:
+        fresh = load_hub_config(cfg.config_path)
+        current = next((game for game in fresh.games if game.id == entry.id), None)
+        if current is None:
+            raise ValueError(f"Item no longer exists: {entry.id}")
+        if delete_assets:
+            safe, reason = can_remove_asset_dir(fresh, current)
+            if not safe:
+                raise ValueError(f"Assets were not removed: {reason}")
+
+        updated, removed = remove_entry(fresh, entry.id)
+        backup = write_hub_config_atomic(updated, create_backup=True)
+        _clear_state_for_ids(entry.id)
+        asset_error: Exception | None = None
+        if delete_assets and removed.visual.asset_dir.exists():
+            try:
+                shutil.rmtree(removed.visual.asset_dir)
+            except Exception as exc:  # noqa: BLE001
+                asset_error = exc
+                log.exception("Could not remove Hub assets for %s", removed.id)
+        _refresh_config()
+        status_line.set_text(f"Removed from Hub: {removed.name} (backup: {backup})")
+        if asset_error:
+            _show_error(
+                win,
+                "Item removed; asset cleanup was incomplete",
+                f"Could not completely remove {removed.visual.asset_dir}\n\n{asset_error}",
+            )
+
+    def _open_library_manager(initial_id: str | None = None) -> None:
+        show_library_manager(
+            win,
+            lambda: cfg,
+            _save_library_item,
+            _remove_library_item,
+            _entry_for_library_editor,
+            initial_id,
+        )
+
+    library_btn.connect("clicked", lambda *_args: _open_library_manager())
+    manage_item_btn.connect(
+        "clicked",
+        lambda *_args: _open_library_manager(selected["game"].id) if selected["game"] else None,
+    )
+
     def _commit_description(game: GameEntry, text: str | None, *, source: str) -> None:
         _set_game_description(game, text)
         _update_details(game)
@@ -1336,7 +1532,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
     def _on_describe_clicked(_btn: Gtk.Button) -> None:
         game = selected["game"]
         if not game:
-            status_line.set_text("Select a game first (single-click a tile).")
+            status_line.set_text("Select an item first (single-click a tile).")
             return
         generated = _generated_description(game)
         if generated:
@@ -1347,7 +1543,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
     def _on_add_description_clicked(_btn: Gtk.Button) -> None:
         game = selected["game"]
         if not game:
-            status_line.set_text("Select a game first (single-click a tile).")
+            status_line.set_text("Select an item first (single-click a tile).")
             return
         initial = effective_description(game) or _generated_description(game) or ""
         text = _prompt_description(game, initial_text=initial)
@@ -1369,131 +1565,6 @@ def run_gtk_app(cfg: HubConfig) -> int:
         downloaded = 0
         failed_download = 0
 
-        def _placeholder_cover_png(asset_dir: Path) -> Path | None:
-            p = asset_dir / "cover.png"
-            if not p.exists():
-                return None
-            try:
-                # Our fallback covers are tiny (single-color) PNGs; treat these as placeholders.
-                if p.stat().st_size < 50_000:
-                    return p
-            except Exception:
-                return p
-            return None
-
-        def has_cover(asset_dir: Path) -> bool:
-            for name in ["cover.png", "cover.jpg", "cover.jpeg", "library_600x900.jpg"]:
-                if (asset_dir / name).exists():
-                    return True
-            return False
-
-        def has_real_cover(asset_dir: Path) -> bool:
-            # "Real" if we have any non-placeholder cover, or Steam's library art.
-            if (asset_dir / "cover_custom.png").exists() or (asset_dir / "cover_custom.jpg").exists():
-                return True
-            if (asset_dir / "library_600x900.jpg").exists() or (asset_dir / "library_600x900_2x.jpg").exists():
-                return True
-            if (asset_dir / "cover.jpg").exists() or (asset_dir / "cover.jpeg").exists():
-                return True
-            p = _placeholder_cover_png(asset_dir)
-            if p is not None:
-                return False
-            return (asset_dir / "cover.png").exists()
-
-        def _extract_appid_from_desktop(desktop_file: Path) -> int | None:
-            try:
-                text = desktop_file.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
-                return None
-            m = re.search(r"steam://rungameid/(\\d+)", text)
-            if not m:
-                return None
-            try:
-                return int(m.group(1))
-            except Exception:
-                return None
-
-        def _steam_appid_for_game(game: GameEntry) -> int | None:
-            if game.launch.kind == "steam" and game.launch.steam_appid is not None:
-                return int(game.launch.steam_appid)
-            if game.launch.kind == "desktop" and game.launch.desktop_file:
-                return _extract_appid_from_desktop(game.launch.desktop_file)
-            return None
-
-        def _try_download(url: str) -> bytes | None:
-            req = urllib.request.Request(
-                url,
-                headers={
-                    "User-Agent": "linux-game-cosmetics-hub/1.0 (cover fetch)",
-                    "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
-                },
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=12) as resp:  # noqa: S310
-                    ctype = (resp.headers.get("Content-Type") or "").lower()
-                    if "image" not in ctype:
-                        return None
-                    data = resp.read()
-                    if not data or len(data) < 1024:
-                        return None
-                    return data
-            except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError):
-                return None
-            except Exception:
-                return None
-
-        def _download_steam_cover(appid: int, out_dir: Path) -> Path | None:
-            # Steam library vertical cover is typically available at these URLs.
-            # Patterns are widely used by Steam clients and community tooling:
-            # - https://steamcdn-a.akamaihd.net/steam/apps/<appid>/library_600x900_2x.jpg
-            # - https://steamcdn-a.akamaihd.net/steam/apps/<appid>/library_600x900.jpg
-            bases = [
-                "https://steamcdn-a.akamaihd.net/steam/apps",
-                "https://cdn.cloudflare.steamstatic.com/steam/apps",
-            ]
-            paths = ["library_600x900_2x.jpg", "library_600x900.jpg", "library_600x900.png"]
-            for base in bases:
-                for leaf in paths:
-                    url = f"{base}/{appid}/{leaf}"
-                    data = _try_download(url)
-                    if not data:
-                        continue
-                    # Always write to cover.jpg/cover.png so templates pick it up.
-                    ext = ".png" if leaf.endswith(".png") else ".jpg"
-                    out_path = out_dir / f"cover{ext}"
-                    try:
-                        tmp = out_path.with_suffix(out_path.suffix + ".tmp")
-                        tmp.write_bytes(data)
-                        tmp.replace(out_path)
-                        # If we had a placeholder cover.png, remove it so the downloaded cover is used.
-                        ph = _placeholder_cover_png(out_dir)
-                        if ph and ph != out_path:
-                            try:
-                                ph.unlink()
-                            except Exception:
-                                pass
-                        return out_path
-                    except Exception:
-                        return None
-            return None
-
-        def first_image(asset_dir: Path) -> Path | None:
-            for name in [
-                "icon.png",
-                "icon.jpg",
-                "icon.jpeg",
-                "header.jpg",
-                "header.png",
-                "cartridge_label.png",
-                "cartridge_label.jpg",
-                "logo.png",
-                "logo.jpg",
-            ]:
-                p = asset_dir / name
-                if p.exists():
-                    return p
-            return None
-
         # Network downloads can block; do them in a background thread, then do
         # local generation on the GTK thread.
         log.info("Generate covers: start (games=%s)", len(cfg.games))
@@ -1514,12 +1585,12 @@ def run_gtk_app(cfg: HubConfig) -> int:
                 if has_real_cover(asset_dir):
                     continue
 
-                appid = _steam_appid_for_game(game)
+                appid = steam_appid_for_entry(game)
                 if appid is None:
                     continue
 
                 log.info("Generate covers: download try %s (%s) appid=%s", game.name, game.id, appid)
-                out = _download_steam_cover(appid, asset_dir)
+                out = download_steam_cover(appid, asset_dir)
                 if out is not None:
                     downloaded += 1
                     log.info("Generate covers: download ok %s -> %s", game.id, out)
@@ -1545,24 +1616,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
                         continue
 
                     try:
-                        out_path = asset_dir / "cover.png"
-                        src = first_image(asset_dir)
-                        if src:
-                            pix = GdkPixbuf.Pixbuf.new_from_file(str(src))
-                            pix2 = pix.scale_simple(600, 900, GdkPixbuf.InterpType.BILINEAR)
-                            pix2.savev(str(out_path), "png", [], [])
-                        else:
-                            pix2 = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 600, 900)
-                            rgba = Gdk.RGBA()
-                            if game.visual.accent and rgba.parse(game.visual.accent):
-                                r = int(max(0.0, min(1.0, rgba.red)) * 255)
-                                g = int(max(0.0, min(1.0, rgba.green)) * 255)
-                                b = int(max(0.0, min(1.0, rgba.blue)) * 255)
-                                a = 255
-                                pix2.fill((r << 24) | (g << 16) | (b << 8) | a)
-                            else:
-                                pix2.fill(0x22242FFF)
-                            pix2.savev(str(out_path), "png", [], [])
+                        _generate_local_cover(game)
                         created += 1
                     except Exception as exc:  # noqa: BLE001
                         skipped += 1
@@ -1713,7 +1767,7 @@ def run_gtk_app(cfg: HubConfig) -> int:
     def _on_curate_toggled(*_a: object) -> None:
         log.info("Curate toggled: %s", bool(curate_toggle.get_active()))
         if not selected["game"] and curate_toggle.get_active():
-            status_line.set_text("Curate: select a game first.")
+            status_line.set_text("Curate: select an item first.")
         else:
             status_line.set_text(f"Curate: {'on' if curate_toggle.get_active() else 'off'}")
         _set_curate_visible()
@@ -1760,15 +1814,19 @@ def run_gtk_app(cfg: HubConfig) -> int:
         it_assets = Gtk.MenuItem(label="Open Assets Folder")
         it_assets.connect("activate", lambda *_a: _open_path_ui(game.visual.asset_dir, what="assets folder"))
 
+        it_manage = Gtk.MenuItem(label="Edit / Remove Item…")
+        it_manage.connect("activate", lambda *_a: _open_library_manager(game.id))
+
         it_config = Gtk.MenuItem(label="Open Config")
         it_config.connect("activate", lambda *_a: _open_path_ui(cfg.config_path, what="config"))
 
-        it_copy_id = Gtk.MenuItem(label="Copy Game ID")
+        it_copy_id = Gtk.MenuItem(label="Copy Item ID")
         it_copy_id.connect("activate", lambda *_a: _copy_to_clipboard(game.id))
 
         menu.append(it_launch)
         menu.append(Gtk.SeparatorMenuItem())
         menu.append(it_fav)
+        menu.append(it_manage)
         menu.append(it_assets)
         menu.append(it_config)
         menu.append(Gtk.SeparatorMenuItem())

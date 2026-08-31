@@ -26,12 +26,12 @@ _RE_SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def _application_desktop_dirs() -> list[Path]:
-    home = Path.home()
-    return [
-        home / ".local/share/applications",
-        Path("/usr/local/share/applications"),
-        Path("/usr/share/applications"),
-    ]
+    data_home = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))
+    data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+    candidates = [data_home / "applications"]
+    candidates.extend(Path(value) / "applications" for value in data_dirs.split(":") if value)
+    # Preserve XDG precedence while avoiding duplicate scans.
+    return list(dict.fromkeys(candidates))
 
 
 def _user_desktop_dir() -> Path | None:
@@ -167,7 +167,8 @@ def list_desktop_launchers(
                 cats = [c.lower() for c in (e.categories or [])]
                 if "game" not in cats:
                     continue
-            entries[e.desktop_id] = e
+            # Earlier XDG data directories have higher precedence.
+            entries.setdefault(e.desktop_id, e)
 
     if extra_files:
         for f in extra_files:

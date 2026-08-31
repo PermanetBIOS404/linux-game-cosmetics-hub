@@ -68,6 +68,7 @@ def load_hub_config(path: Path) -> HubConfig:
         raise ValueError("Expected [[game]] array in config")
 
     games: list[GameEntry] = []
+    seen_ids: set[str] = set()
     base_dir = path.parent
     if path.parent.name == "config":
         base_dir = path.parent.parent
@@ -77,6 +78,9 @@ def load_hub_config(path: Path) -> HubConfig:
             raise ValueError(f"Invalid game entry at index {idx}")
 
         game_id = _as_str(_require(g, "id", f"game[{idx}]"), f"game[{idx}].id")
+        if game_id in seen_ids:
+            raise ValueError(f"Duplicate game id '{game_id}'")
+        seen_ids.add(game_id)
         name = _as_str(_require(g, "name", f"game[{idx}]"), f"game[{idx}].name")
         launch_kind = _as_str(_require(g, "launch_kind", f"game[{idx}]"), f"game[{idx}].launch_kind")
 
